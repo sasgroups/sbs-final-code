@@ -1,0 +1,8 @@
+node_modules/
+Frontend/node_modules/
+uploads/
+Kiosk backend/uploads/
+.env
+build/
+dist/
+.cache/
