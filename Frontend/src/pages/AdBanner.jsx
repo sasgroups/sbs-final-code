@@ -4,18 +4,21 @@ import axios from "axios";
 const API_URL = process.env.REACT_APP_API_URL;
 
 export default function AdBanner() {
+  // State for ads list, current ad index, loading/error status, kiosk ID, and playing state
   const [ads, setAds] = useState([]);
   const [currentAdIndex, setCurrentAdIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [KIOSK_ID, setKioskId] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
+
+  // Refs for caching media elements, timer, video and image elements
   const mediaCache = useRef(new Map());
   const nextAdTimer = useRef(null);
   const videoRef = useRef(null);
   const imageRef = useRef(null);
 
-  // Get KIOSK_ID from localStorage on component mount
+  // --- Retrieve Kiosk ID from localStorage on mount ---
   useEffect(() => {
     const kioskId = localStorage.getItem("kiosk_id");
     if (kioskId) {
@@ -27,25 +30,22 @@ export default function AdBanner() {
     }
   }, []);
 
-  // Function to get ad source with fallback
+  // --- Helper to build the full URL for an ad ---
   const getAdSource = useCallback((ad) => {
     if (!ad) return "";
-    
-    // If ad has direct URL (from backend), use it
+    // If the ad object already provides a direct URL, use it
     if (ad.url) {
       return ad.url;
     }
-    
-    // If ad is marked as fallback or default
+    // Fallback or default ads use a standard path
     if (ad.is_fallback || ad.is_default) {
       return `${API_URL}/uploads/${ad.filename}`;
     }
-    
-    // Normal ad
+    // Normal ad: construct URL from filename
     return `${API_URL}/uploads/${ad.filename}`;
   }, [API_URL]);
 
-  // Determine if ad is video
+  // --- Determine if an ad is a video based on type or file extension ---
   const isAdVideo = useCallback((ad) => {
     return ad.type?.toLowerCase() === "video" || 
            ad.filename?.endsWith(".mp4") ||
@@ -53,32 +53,35 @@ export default function AdBanner() {
            ad.filename?.endsWith(".mov");
   }, []);
 
-  // Preload media and store in cache
+  // --- Preload a single media (image or video) and store in cache ---
   const preloadMedia = useCallback((ad) => {
     const adSource = getAdSource(ad);
     const isVideo = isAdVideo(ad);
-    
+
     return new Promise((resolve) => {
       if (isVideo) {
+        // Create a hidden video element to preload
         const video = document.createElement("video");
         video.src = adSource;
         video.preload = "auto";
-        video.muted = true;
-        
+        video.muted = true; // required for autoplay in many browsers
+
         video.addEventListener("loadeddata", () => {
+          // Store metadata in cache
           mediaCache.current.set(ad.filename, {
             type: "video",
             element: video,
-            duration: video.duration * 1000 || 15000,
+            duration: video.duration * 1000 || 15000, // fallback 15s
             loaded: true,
             ad: ad,
             source: adSource
           });
           resolve(true);
         });
-        
+
         video.addEventListener("error", () => {
           console.warn(`Failed to load video: ${adSource}`);
+          // Store as failed but still allow fallback to image
           mediaCache.current.set(ad.filename, {
             type: "image",
             element: null,
@@ -89,24 +92,25 @@ export default function AdBanner() {
           });
           resolve(false);
         });
-        
-        video.load();
+
+        video.load(); // start loading
       } else {
+        // Preload image
         const img = new Image();
         img.src = adSource;
-        
+
         img.onload = () => {
           mediaCache.current.set(ad.filename, {
             type: "image",
             element: img,
-            duration: 7000,
+            duration: 7000, // default image duration
             loaded: true,
             ad: ad,
             source: adSource
           });
           resolve(true);
         };
-        
+
         img.onerror = () => {
           console.warn(`Failed to load image: ${adSource}`);
           mediaCache.current.set(ad.filename, {
@@ -123,140 +127,51 @@ export default function AdBanner() {
     });
   }, [isAdVideo, getAdSource]);
 
-  // Preload all ads
+  // --- Preload all ads in parallel (used in background) ---
   const preloadAllAds = useCallback(async (adsList) => {
     const preloadPromises = adsList.map(ad => preloadMedia(ad));
     await Promise.all(preloadPromises);
   }, [preloadMedia]);
 
-  // Fetch ads for the specific kiosk
-  useEffect(() => {
-    if (!KIOSK_ID) return;
-
-    const fetchAds = async () => {
-      try {
-        setIsLoading(true);
-        setError(null);
-        
-        console.log(`Loading ads for kiosk: ${KIOSK_ID}`);
-        
-        const response = await axios.get(`${API_URL}/api/ads/kiosk/${KIOSK_ID}`, {
-          timeout: 10000,
-          headers: {
-            'Cache-Control': 'no-cache',
-            'Pragma': 'no-cache'
-          }
-        });
-        
-        let adsData = [];
-        
-        if (response.data && response.data.success === true) {
-          adsData = response.data.ads || [];
-          console.log(`Extracted ${adsData.length} ads from response`);
-        } else {
-          throw new Error('Invalid response format');
-        }
-        
-        // If no ads, use default ad
-        if (!adsData.length) {
-          adsData = [{
-            id: 0,
-            filename: "default-ad.png",
-            type: "image",
-            title: "Welcome",
-            is_default: true
-          }];
-        }
-        
-        setAds(adsData);
-        
-        // Preload ads
-        await preloadAllAds(adsData);
-        
-        // Start playing immediately after preloading
-        if (adsData.length > 0) {
-          playCurrentAd(adsData[0]);
-        }
-        
-      } catch (error) {
-        console.error("Failed to fetch ads:", error);
-        setError("Failed to load advertisements");
-        
-        // Fallback to default ad
-        const defaultAd = [{
-          id: 0,
-          filename: "default-ad.png",
-          type: "image",
-          title: "Welcome",
-          is_default: true
-        }];
-        
-        setAds(defaultAd);
-        await preloadAllAds(defaultAd);
-        
-        if (defaultAd.length > 0) {
-          playCurrentAd(defaultAd[0]);
-        }
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    
-    fetchAds();
-    
-    // Auto-refresh ads every 5 minutes
-    const refreshInterval = setInterval(fetchAds, 5 * 60 * 1000);
-    
-    return () => {
-      if (nextAdTimer.current) clearTimeout(nextAdTimer.current);
-      if (videoRef.current) {
-        videoRef.current.pause();
-        videoRef.current.src = "";
-      }
-      mediaCache.current.clear();
-      clearInterval(refreshInterval);
-    };
-  }, [KIOSK_ID, preloadAllAds]);
-
-  // Play current ad
+  // --- Play the given ad using the video or image element ---
   const playCurrentAd = useCallback((ad) => {
     if (!ad) return;
-    
+
     const cachedAd = mediaCache.current.get(ad.filename);
     const isVideo = isAdVideo(ad);
-    
-    // Clear previous timer
+
+    // Clear any previously scheduled timer
     if (nextAdTimer.current) clearTimeout(nextAdTimer.current);
-    
+
     if (isVideo && videoRef.current) {
       const adSource = getAdSource(ad);
-      
-      // Set video source and play
+
+      // Set source and load video
       videoRef.current.src = adSource;
       videoRef.current.load();
-      
+
       const playPromise = videoRef.current.play();
-      
+
       if (playPromise !== undefined) {
-        playPromise.then(() => {
-          setIsPlaying(true);
-          
-          // Set timer based on video duration
-          const duration = cachedAd?.duration || 15000;
-          nextAdTimer.current = setTimeout(() => {
-            // Video will trigger ended event, but this is a backup
-            if (videoRef.current && !videoRef.current.ended) {
-              setCurrentAdIndex(prev => (prev + 1) % ads.length);
-            }
-          }, duration);
-        }).catch((e) => {
-          console.error("Video play failed:", e);
-          // If video fails to play, fallback to next ad
-          setCurrentAdIndex(prev => (prev + 1) % ads.length);
-        });
+        playPromise
+          .then(() => {
+            setIsPlaying(true);
+            // Set a backup timer based on video duration (in case onEnded doesn't fire)
+            const duration = cachedAd?.duration || 15000;
+            nextAdTimer.current = setTimeout(() => {
+              if (videoRef.current && !videoRef.current.ended) {
+                setCurrentAdIndex(prev => (prev + 1) % ads.length);
+              }
+            }, duration);
+          })
+          .catch((e) => {
+            console.error("Video play failed:", e);
+            // If video fails, skip to next ad
+            setCurrentAdIndex(prev => (prev + 1) % ads.length);
+          });
       }
     } else {
-      // For images, just set the timer
+      // For images, set a timer to move to next ad
       const duration = cachedAd?.duration || 7000;
       nextAdTimer.current = setTimeout(() => {
         setCurrentAdIndex(prev => (prev + 1) % ads.length);
@@ -265,8 +180,9 @@ export default function AdBanner() {
     }
   }, [ads.length, getAdSource, isAdVideo]);
 
-  // Handle video events
+  // --- Video event handlers ---
   const handleVideoEnded = useCallback(() => {
+    // Video finished naturally, move to next ad
     if (nextAdTimer.current) clearTimeout(nextAdTimer.current);
     setCurrentAdIndex(prev => (prev + 1) % ads.length);
   }, [ads.length]);
@@ -279,31 +195,126 @@ export default function AdBanner() {
   }, [ads.length]);
 
   const handleVideoCanPlay = useCallback(() => {
-    console.log("Video can play through");
+    // Video is ready, mark as playing
     setIsPlaying(true);
   }, []);
 
-  // Handle image error
+  // --- Image error fallback ---
   const handleImageError = useCallback((e) => {
     console.error("Image load error");
     e.target.src = `${API_URL}/uploads/default-ad.png`;
   }, [API_URL]);
 
-  // Handle ad rotation
+  // --- Fetch ads for the specific kiosk ---
+  useEffect(() => {
+    if (!KIOSK_ID) return;
+
+    const fetchAds = async () => {
+      try {
+        setIsLoading(true);
+        setError(null);
+
+        console.log(`Loading ads for kiosk: ${KIOSK_ID}`);
+
+        const response = await axios.get(`${API_URL}/api/ads/kiosk/${KIOSK_ID}`, {
+          timeout: 10000,
+          headers: {
+            'Cache-Control': 'no-cache',
+            'Pragma': 'no-cache'
+          }
+        });
+
+        let adsData = [];
+
+        if (response.data && response.data.success === true) {
+          adsData = response.data.ads || [];
+          console.log(`Extracted ${adsData.length} ads from response`);
+        } else {
+          throw new Error('Invalid response format');
+        }
+
+        // If no ads returned, use a default ad
+        if (!adsData.length) {
+          adsData = [{
+            id: 0,
+            filename: "default-ad.png",
+            type: "image",
+            title: "Welcome",
+            is_default: true
+          }];
+        }
+
+        setAds(adsData);
+
+        // 🚀 OPTIMIZATION: Preload all ads in the background – do NOT await
+        preloadAllAds(adsData).catch(err => {
+          console.error("Background preload failed:", err);
+        });
+
+        // ✅ Immediately play the first ad without waiting for preload
+        if (adsData.length > 0) {
+          playCurrentAd(adsData[0]);
+        }
+
+      } catch (error) {
+        console.error("Failed to fetch ads:", error);
+        setError("Failed to load advertisements");
+
+        // Fallback to default ad
+        const defaultAd = [{
+          id: 0,
+          filename: "default-ad.png",
+          type: "image",
+          title: "Welcome",
+          is_default: true
+        }];
+
+        setAds(defaultAd);
+        // For fallback, we still preload but also play immediately
+        await preloadAllAds(defaultAd); // await here because we need cache for duration?
+        if (defaultAd.length > 0) {
+          playCurrentAd(defaultAd[0]);
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchAds();
+
+    // Auto-refresh ads every 5 minutes to pick up changes
+    const refreshInterval = setInterval(fetchAds, 5 * 60 * 1000);
+
+    // Cleanup on unmount or kiosk change
+    return () => {
+      if (nextAdTimer.current) clearTimeout(nextAdTimer.current);
+      if (videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.src = "";
+      }
+      mediaCache.current.clear();
+      clearInterval(refreshInterval);
+    };
+  }, [KIOSK_ID, preloadAllAds, playCurrentAd]);
+
+  // --- Effect to handle ad rotation (triggered when index changes) ---
   useEffect(() => {
     if (!ads.length || isLoading || !KIOSK_ID) return;
-    
+
     const currentAd = ads[currentAdIndex];
     if (!currentAd) return;
-    
+
     playCurrentAd(currentAd);
-    
+
+    // Cleanup timer on unmount or before next ad
     return () => {
       if (nextAdTimer.current) clearTimeout(nextAdTimer.current);
     };
   }, [currentAdIndex, ads, isLoading, KIOSK_ID, playCurrentAd]);
 
+  // --- Render UI ---
 
+  // If no kiosk ID and not loading, show configuration error
   if (!KIOSK_ID && !isLoading) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-black text-white">
@@ -320,6 +331,7 @@ export default function AdBanner() {
     );
   }
 
+  // Loading state
   if (isLoading) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-black text-white">
@@ -331,6 +343,7 @@ export default function AdBanner() {
     );
   }
 
+  // No ads after loading
   if (!ads.length) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-black text-white">
@@ -341,6 +354,7 @@ export default function AdBanner() {
     );
   }
 
+  // Current ad details
   const currentAd = ads[currentAdIndex];
   const cachedAd = mediaCache.current.get(currentAd.filename);
   const isVideo = isAdVideo(currentAd);
@@ -349,7 +363,7 @@ export default function AdBanner() {
   return (
     <div className="relative w-full h-full overflow-hidden bg-black">
 
-      {/* Error overlay */}
+      {/* Error overlay (if any) */}
       {error && (
         <div className="absolute top-4 left-4 right-4 bg-red-500/80 text-white p-3 rounded z-10">
           <div className="flex items-center">
@@ -361,7 +375,7 @@ export default function AdBanner() {
         </div>
       )}
 
-      {/* Always render video element (hidden when not used) */}
+      {/* Video element (hidden when showing an image) */}
       <video
         ref={videoRef}
         className={`w-full h-full object-contain ${isVideo ? 'block' : 'hidden'}`}
@@ -369,12 +383,14 @@ export default function AdBanner() {
         playsInline
         disablePictureInPicture
         disableRemotePlayback
+        autoPlay
+        loop={isVideo && ads.length === 1}
         onEnded={handleVideoEnded}
         onError={handleVideoError}
         onCanPlayThrough={handleVideoCanPlay}
       />
 
-      {/* Always render image element (hidden when not used) */}
+      {/* Image element (shown only for images) */}
       {!isVideo && (
         <img
           ref={imageRef}
@@ -384,8 +400,8 @@ export default function AdBanner() {
           onError={handleImageError}
         />
       )}
-      
-      {/* Preload indicator */}
+
+      {/* Preload indicator – shows if cached media isn't fully loaded yet */}
       {cachedAd && !cachedAd.loaded && (
         <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
           <div className="flex flex-col items-center">
@@ -394,7 +410,7 @@ export default function AdBanner() {
           </div>
         </div>
       )}
-    
+
     </div>
   );
 }

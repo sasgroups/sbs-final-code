@@ -16,7 +16,7 @@ import {
   Power
 } from "lucide-react";
 
-const API_URL = process.env.REACT_APP_API_URL || "http://localhost:7000";
+const API_URL = process.env.REACT_APP_API_URL ;
 const socket = io(API_URL);
 
 const KioskStatusDashboard = () => {

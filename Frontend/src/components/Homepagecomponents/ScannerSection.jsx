@@ -111,27 +111,7 @@ const ScannerSection = ({ scanning, barcodeDetected, onScan, onShowInstructions 
           </div>
         </div>
 
-        {/* <button
-          onClick={onScan}
-          disabled={scanning || barcodeDetected}
-          className={`w-full py-4 px-6 rounded-xl font-semibold transition-all duration-200 ${
-            scanning || barcodeDetected
-              ? 'bg-slate-800/30 text-slate-500 border border-slate-700 cursor-not-allowed'
-              : 'bg-slate-800 hover:bg-slate-700 active:bg-slate-800 text-slate-100 border border-slate-600 hover:border-slate-500 hover:shadow-lg hover:shadow-slate-900/30'
-          }`}
-        >
-          <div className="flex items-center justify-center gap-3">
-            <svg className={`w-5 h-5 ${scanning ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              {scanning ? (
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              ) : (
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-              )}
-            </svg>
-            {scanning ? t("scanning") : barcodeDetected ? t("processing") : t("startScanning")}
-          </div>
-        </button> */}
-
+       
         <button
           onClick={onShowInstructions}
           className="mt-4 text-sm font-medium flex items-center gap-2 mx-auto hover:opacity-80 transition-opacity text-slate-400 hover:text-slate-300"

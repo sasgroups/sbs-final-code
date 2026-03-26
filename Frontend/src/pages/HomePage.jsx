@@ -20,10 +20,12 @@ import { designTokens } from "../styles/designTokens.js";
 
 const API_URL = process.env.REACT_APP_API_URL;
 const API_URL2 = process.env.REACT_APP_API_URL_KIOSK;
-const socket = io(API_URL2);
+// Force WebSocket transport for minimal latency
+const socket = io(API_URL2, { transports: ['websocket'] });
 
 const HomePage = () => {
   const [flights, setFlights] = useState([]);
+  
   const [selectedAirline, setSelectedAirline] = useState("");
   const [selectedFlightType, setSelectedFlightType] = useState("");
   const [loadingFlight, setLoadingFlight] = useState(null);
@@ -31,6 +33,9 @@ const HomePage = () => {
   const [barcodeDetected, setBarcodeDetected] = useState(false);
   const [scanError, setScanError] = useState(null);
   const [showInstructions, setShowInstructions] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [errorModal, setErrorModal] = useState(null); // New state for persistent error modal
 
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -40,17 +45,16 @@ const HomePage = () => {
     loadFlights();
   }, []);
 
-  // WebSocket barcode listener
+  // WebSocket listeners
   useEffect(() => {
     setupSocketListeners();
     return cleanupSocketListeners;
-  }, [flights, navigate]);
+  }, [flights, navigate, isProcessing]);
 
   const loadFlights = async () => {
     try {
       const response = await axios.get(`${API_URL}/api/flights`);
       setFlights(response.data);
-     
     } catch (err) {
       console.error("Failed to fetch flights:", err);
       setScanError("Unable to load airline data. Please use manual entry or seek assistance.");
@@ -58,56 +62,136 @@ const HomePage = () => {
   };
 
   const setupSocketListeners = () => {
+    socket.on("scan_start", handleScanStart);
     socket.on("barcode_data", handleBarcodeData);
     socket.on("connect", handleScannerConnect);
     socket.on("connect_error", handleScannerError);
   };
 
   const cleanupSocketListeners = () => {
+    socket.off("scan_start");
     socket.off("barcode_data");
     socket.off("connect");
     socket.off("connect_error");
   };
 
-  const handleBarcodeData = useCallback(({ barcode, details }) => {
+  const handleScanStart = useCallback(({ barcode }) => {
+    if (isProcessing) {
+      console.log("Already processing, ignoring new scan start.");
+      return;
+    }
+
+    console.log("Scan started, showing loading overlay");
+    setIsProcessing(true);
+    setBarcodeDetected(true);
+    setLoadingFlight({
+      name: "Scanning...",
+      logo: null,
+      flight: "---",
+    });
+  }, [isProcessing]);
+
+  const handleBarcodeData = useCallback(({ barcode, details, error }) => {
+    console.log("Barcode details:", details);
+    if (error) {
+      setScanError(error);
+      setLoadingFlight(null);
+      setBarcodeDetected(false);
+      setIsProcessing(false);
+      return;
+    }
+
     if (!details) {
       setScanError("Invalid boarding pass. Please try again.");
+      setLoadingFlight(null);
+      setBarcodeDetected(false);
+      setIsProcessing(false);
       setTimeout(() => setScanError(null), 3000);
       return;
     }
 
-    setBarcodeDetected(true);
+    // Wait for flights to load
+    if (flights.length === 0) {
+      setScanError("Flight data still loading, please wait...");
+      setTimeout(() => setScanError(null), 2000);
+      setLoadingFlight(null);
+      setBarcodeDetected(false);
+      setIsProcessing(false);
+      return;
+    }
+
+    // Process the details
     processBarcodeData(details);
-  }, [flights, navigate]);
+  }, [flights]);
 
   const processBarcodeData = (details) => {
-    setTimeout(() => {
-      const matchedFlight = findMatchingFlight(details);
+    const matchedFlight = findMatchingFlight(details);
 
-      if (!matchedFlight) {
-        handleFlightNotFound();
-        return;
-      }
+    if (!matchedFlight) {
+      handleFlightNotFound();
+      return;
+    }
 
-      const baggageData = createBaggageData(matchedFlight, details);
-      proceedToBaggageCheck(baggageData);
-    }, 800);
+    const baggageData = createBaggageData(matchedFlight, details);
+    // Update loading overlay with actual flight details
+    setLoadingFlight({
+      name: baggageData.airline,
+      logo: baggageData.airlineLogo,
+      flight: baggageData.flightNumber,
+    });
+    // Navigate immediately – no artificial delay
+    navigate("/baggageCheckPage", { state: { baggageData } });
+    // Reset states after navigation (component will unmount, but still clean up)
+    setLoadingFlight(null);
+    setBarcodeDetected(false);
+    setIsProcessing(false);
   };
 
   const findMatchingFlight = (details) => {
     const scannedAirline = details.airlineName?.trim().toLowerCase();
     const scannedCode = details.airlineCode?.trim().toLowerCase();
 
-    return flights.find((f) => {
-      const airlineName = f.airline?.trim().toLowerCase();
-      const airlineCode = f.code?.trim().toLowerCase();
-      return (
-        airlineName === scannedAirline ||
-        airlineCode === scannedCode ||
-        airlineName?.includes(scannedAirline) ||
-        scannedAirline?.includes(airlineName)
-      );
-    });
+    console.log("Scanned airline name:", scannedAirline);
+    console.log("Scanned airline code:", scannedCode);
+
+    // First try exact match on airline code (only if both are defined)
+    if (scannedCode) {
+      const codeMatch = flights.find(f => {
+        const airlineCode = f.code?.trim().toLowerCase();
+        return airlineCode && airlineCode === scannedCode;
+      });
+      if (codeMatch) {
+        console.log("Exact code match found:", codeMatch);
+        return codeMatch;
+      }
+    }
+
+    // Then try exact match on airline name (only if both are defined)
+    if (scannedAirline) {
+      const exactNameMatch = flights.find(f => {
+        const airlineName = f.airline?.trim().toLowerCase();
+        return airlineName && airlineName === scannedAirline;
+      });
+      if (exactNameMatch) {
+        console.log("Exact name match found:", exactNameMatch);
+        return exactNameMatch;
+      }
+    }
+
+    // Fallback: partial name match (least preferred)
+    if (scannedAirline) {
+      const partialMatch = flights.find(f => {
+        const airlineName = f.airline?.trim().toLowerCase();
+        return airlineName && (airlineName.includes(scannedAirline) || scannedAirline.includes(airlineName));
+      });
+      if (partialMatch) {
+        console.log("Partial name match found:", partialMatch);
+        return partialMatch;
+      }
+    }
+
+    console.log("No match found");
+    return null;
   };
 
   const createBaggageData = (flight, details) => {
@@ -134,35 +218,25 @@ const HomePage = () => {
     };
   };
 
-  const proceedToBaggageCheck = (baggageData) => {
-    setLoadingFlight({
-      name: baggageData.airline,
-      logo: baggageData.airlineLogo,
-      flight: baggageData.flightNumber,
-    });
-
-    setTimeout(() => {
-      navigate("/baggageCheckPage", { state: { baggageData } });
-      setLoadingFlight(null);
-      setBarcodeDetected(false);
-    }, 1500);
-  };
-
   const handleFlightNotFound = () => {
-    setScanError("Flight not found. Please try manual entry.");
-    setTimeout(() => {
-      setScanError(null);
-      setBarcodeDetected(false);
-    }, 3000);
+    // Set persistent modal error instead of temporary toast
+    setErrorModal({
+      message: "No details found for this flight.",
+      show: true,
+    });
+    setLoadingFlight(null);
+    setBarcodeDetected(false);
+    setIsProcessing(false);
   };
 
   const handleScannerConnect = () => {
     console.log("Scanner connected");
+    setSocketConnected(true);
     setScanError(null);
   };
 
   const handleScannerError = () => {
-  
+    setSocketConnected(false);
     setScanError("Scanner unavailable. Please use manual entry.");
   };
 
@@ -181,11 +255,11 @@ const HomePage = () => {
   const createManualBaggageData = (match) => ({
     airline: match.airline,
     airlineLogo: match.logo,
-    flightType: selectedFlightType,
-    maxWeight: selectedFlightType === "Domestic"
+    flightType: selectedFlightType?.toLowerCase(),
+    maxWeight: selectedFlightType?.toLowerCase() === 'domestic'
       ? match.max_weight_domestic
       : match.max_weight_international,
-    maxVolume: selectedFlightType === "Domestic"
+    maxVolume: selectedFlightType?.toLowerCase() === 'domestic'
       ? match.max_volume_domestic
       : match.max_volume_international,
     flightNumber: "---",
@@ -205,6 +279,10 @@ const HomePage = () => {
   };
 
   const handleScanButton = () => {
+    if (!socketConnected) {
+      setScanError("Scanner not ready. Please wait.");
+      return;
+    }
     setScanning(true);
     socket.emit("trigger_scan");
     setTimeout(() => setScanning(false), 2000);
@@ -215,17 +293,19 @@ const HomePage = () => {
       <BackgroundElements />
 
       {loadingFlight && <LoadingOverlay loadingFlight={loadingFlight} />}
-      <div className="h-[55vh] bg-black overflow-hidden"> {/* Changed to bg-black */}
+      <div className="h-[55vh] bg-black overflow-hidden">
         <AdBanner />
       </div>
 
-<Timmer/>
+      <Timmer />
 
       <div className="h-[45vh] bg-slate-900 flex flex-col overflow-hidden">
         <AirportHeader />
-        <div className="   text-white flex-1 overflow-y-auto px-6 py-6">
+        <div className="text-white flex-1 overflow-y-auto px-6 py-6">
           <div className="max-w-6xl mx-auto">
-            {/* {scanError && <ErrorAlert error={scanError} onClose={() => setScanError(null)} />} */}
+            {!socketConnected && (
+              <div className="text-yellow-400 text-sm mb-2">Scanner connecting...</div>
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
               <ScannerSection
@@ -252,6 +332,36 @@ const HomePage = () => {
           </div>
         </div>
       </div>
+
+      {/* Persistent Error Modal */}
+      {errorModal?.show && (
+        <div className="fixed  inset-0 text-white flex items-center justify-center z-50 bg-black bg-opacity-50">
+          <div className="bg-slate-900 rounded-lg p-6 max-w-md mx-4 shadow-xl transform transition-all">
+            <div className="flex justify-between items-start">
+              <h3 className="text-lg font-semibold ">Flight Details</h3>
+              <button
+                onClick={() => setErrorModal(null)}
+                className="text-gray-400 hover:text-gray-500 focus:outline-none"
+              >
+                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="mt-2">
+              <p className="text-sm ">{errorModal.message}</p>
+            </div>
+            <div className="mt-4 flex justify-end">
+              <button
+                onClick={() => setErrorModal(null)}
+                className="bg-slate-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <style jsx>{styles.globalStyles}</style>
     </div>

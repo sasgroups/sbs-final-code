@@ -10,9 +10,6 @@ import LoginPage from './pages/LoginPage';
 function App() {
   return (
     <Router>
-      {/* AutoKioskSender runs in background on all pages */}
-      
-
       <Routes>
         <Route path="/" element={<LoginPage />} />
         <Route path="/ad_player" element={<AdPlayer />} />
@@ -24,5 +21,6 @@ function App() {
     </Router>
   );
 }
+
 
 export default App;

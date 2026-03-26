@@ -121,10 +121,9 @@ const TimerModal = () => {
 
       {showModal && (
         <div className="fixed inset-0 bg-black bg-opacity-60 flex justify-center items-center z-50">
-          <div className="bg-slate-900 p-8 rounded-2xl shadow-xl max-w-[450px] w-full relative">
+          <div className="bg-slate-900 p-8 rounded-2xl shadow-xl max-w-[510px] w-full relative">
             <h2 className="text-4xl font-bold text-center text-white mb-4"> {t("timesUp")}!</h2>
             <p className="text-xl text-center text-white mb-6"> {t("areYouThere")}..</p>
-
             <div className="w-20 h-20 mx-auto mb-6">
            <CircularProgressbar
   value={(modalTimer / modalTimerStart) * 100}

@@ -352,6 +352,7 @@ export default function WelcomeAdPage() {
                 ref={videoRef}
                 src={adSource}
                 autoPlay
+                loop={isVideo && ads.length === 1}
                 muted
                 playsInline
                 className="w-full h-full object-cover"
@@ -400,15 +401,6 @@ export default function WelcomeAdPage() {
       </div>
       
 
-      {/* <div style={{ display: 'none' }}>
-        <div>Kiosk ID: {KIOSK_ID}</div>
-        <div>Ads Count: {ads.length}</div>
-        <div>Current Index: {adIndex}</div>
-        <div>Loading: {isLoading ? 'Yes' : 'No'}</div>
-        <div>Last Update: {lastUpdateTime || 'Never'}</div>
-      </div>
-       */}
-      {/* Styles */}
       <style>{`
         @keyframes progress {
           from { width: 100%; }
